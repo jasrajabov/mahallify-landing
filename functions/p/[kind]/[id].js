@@ -135,6 +135,23 @@ const JEWELS = {
   plum: ['#8A2E8F', '#E58AE8'],
 };
 
+// A page can post more kinds than the columns above name (00268: a community's
+// job, sale, trip, deal or story, a business's event; 00276: a business's
+// service, a community's lost & found). Those link columns are read APART, in
+// `bylineOf`, so a database without them costs the page's name on the byline,
+// never the page — fold them into `cols` once both databases are known to
+// carry them.
+const LATER_LINKS = {
+  job: 'organization_id',
+  sale: 'organization_id',
+  travel: 'organization_id',
+  deal: 'organization_id',
+  event: 'business_id',
+  news: 'organization_id',
+  service: 'business_id',
+  lost: 'organization_id',
+};
+
 // Each kind's table, the columns its card is drawn from, where its photo
 // lives, its jewel and the app SCREEN it opens. Mirrors SOURCES in the app's
 // src/features/share/sharedPost.ts — the kind words are a public URL format,
@@ -1102,6 +1119,11 @@ async function rest(db, path) {
  *  Best-effort — any failure is no byline, never a broken page. */
 async function bylineOf(db, kind, row) {
   if (kind === 'question' && row.is_anonymous) return null;
+  const later = LATER_LINKS[kind];
+  if (later && !row.business_id && !row.organization_id) {
+    const links = await rest(db, `${KINDS[kind].table}?select=${later}&id=eq.${row.id}&limit=1`).catch(() => []);
+    row = { ...row, ...links[0] };
+  }
   const pageTable = row.business_id ? 'businesses' : row.organization_id ? 'organizations' : null;
   if (pageTable) {
     const pageId = row.business_id || row.organization_id;
