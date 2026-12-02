@@ -103,6 +103,17 @@ function dbOf(url) {
 
 const APP_STORE = 'https://apps.apple.com/app/id6762940667';
 const PLAY_STORE = 'https://play.google.com/store/apps/details?id=com.mahallify.app';
+
+// The Play link CARRIES THE POST. Most people tapping a link in a Telegram
+// group have no app yet; after the install, the first open was the welcome
+// and the post they came for was gone. Play hands `referrer` to the app once
+// (the Install Referrer API), and the app routes it like the link itself
+// (`useInstallReferrerLink`, `routeForPostLink`). The value is this page's
+// own `/p/` path, so the app validates it with the same parser.
+function playFor(kind, id, message) {
+  const path = `p/${kind}/${id}${message ? `?m=${message}` : ''}`;
+  return `${PLAY_STORE}&referrer=${encodeURIComponent(path)}`;
+}
 const APP_STORE_ID = '6762940667';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -122,6 +133,23 @@ const JEWELS = {
   cerulean: ['#00639E', '#5CC2FF'],
   gold: ['#876600', '#F2CF4A'],
   plum: ['#8A2E8F', '#E58AE8'],
+};
+
+// A page can post more kinds than the columns above name (00268: a community's
+// job, sale, trip, deal or story, a business's event; 00276: a business's
+// service, a community's lost & found). Those link columns are read APART, in
+// `bylineOf`, so a database without them costs the page's name on the byline,
+// never the page — fold them into `cols` once both databases are known to
+// carry them.
+const LATER_LINKS = {
+  job: 'organization_id',
+  sale: 'organization_id',
+  travel: 'organization_id',
+  deal: 'organization_id',
+  event: 'business_id',
+  news: 'organization_id',
+  service: 'business_id',
+  lost: 'organization_id',
 };
 
 // Each kind's table, the columns its card is drawn from, where its photo
@@ -1091,6 +1119,11 @@ async function rest(db, path) {
  *  Best-effort — any failure is no byline, never a broken page. */
 async function bylineOf(db, kind, row) {
   if (kind === 'question' && row.is_anonymous) return null;
+  const later = LATER_LINKS[kind];
+  if (later && !row.business_id && !row.organization_id) {
+    const links = await rest(db, `${KINDS[kind].table}?select=${later}&id=eq.${row.id}&limit=1`).catch(() => []);
+    row = { ...row, ...links[0] };
+  }
   const pageTable = row.business_id ? 'businesses' : row.organization_id ? 'organizations' : null;
   if (pageTable) {
     const pageId = row.business_id || row.organization_id;
@@ -1660,17 +1693,18 @@ function page({ lang, kind, id, post, url, db, expoGo, platform, message, ogImag
 
   const appPath = !src ? '' : message ? `circle-chat/${id}?msg=${message}` : `${src.screen}/${id}`;
   const appUrl = `${db.scheme}://${appPath}`;
+  const play = src ? playFor(kind, id, message) : PLAY_STORE;
   const openHref = expoGo
     ? `${expoGo}/--/${appPath}`
     : platform === 'android'
-      ? `intent://${appPath}#Intent;scheme=${db.scheme};package=${db.androidPackage};S.browser_fallback_url=${encodeURIComponent(PLAY_STORE)};end`
+      ? `intent://${appPath}#Intent;scheme=${db.scheme};package=${db.androidPackage};S.browser_fallback_url=${encodeURIComponent(play)};end`
       : appUrl;
   const stores =
     platform === 'ios'
       ? [[APP_STORE, c.appStore, APPLE_GLYPH]]
       : platform === 'android'
-        ? [[PLAY_STORE, c.playStore, PLAY_GLYPH]]
-        : [[APP_STORE, c.appStore, APPLE_GLYPH], [PLAY_STORE, c.playStore, PLAY_GLYPH]];
+        ? [[play, c.playStore, PLAY_GLYPH]]
+        : [[APP_STORE, c.appStore, APPLE_GLYPH], [play, c.playStore, PLAY_GLYPH]];
   const canOpen = found && platform !== 'other' && !!(expoGo || db.scheme);
   const openWords = expoGo ? c.openExpo : said ? c.openChat : c.open;
   const legal = lang === 'en' ? '' : `${lang}/`;
@@ -1708,13 +1742,13 @@ function page({ lang, kind, id, post, url, db, expoGo, platform, message, ogImag
   // On a phone that can open the app: a bar pinned to the bottom. Anywhere
   // else (a computer, or nothing to open): the stores, in a side panel.
   const storeButtons = stores
-    .map(([href, label, glyph]) => `<a class="btn store" href="${href}">${glyph}${esc(label)}</a>`)
+    .map(([href, label, glyph]) => `<a class="btn store" href="${esc(href)}">${glyph}${esc(label)}</a>`)
     .join('\n      ');
-  const ownStore = platform === 'android' ? PLAY_STORE : platform === 'ios' ? APP_STORE : '/get';
+  const ownStore = platform === 'android' ? play : platform === 'ios' ? APP_STORE : '/get';
   const bar = canOpen
     ? `<div class="bar"><div class="bar-in">
     <a class="btn primary" href="${esc(openHref)}">${esc(openWords)}</a>
-    <p class="alt">${esc(c.noApp)} <a href="${ownStore}">${esc(c.getFree)}</a></p>
+    <p class="alt">${esc(c.noApp)} <a href="${esc(ownStore)}">${esc(c.getFree)}</a></p>
   </div></div>`
     : '';
   const side = canOpen
